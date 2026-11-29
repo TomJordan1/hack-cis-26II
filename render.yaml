@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: cobranzas-api
+    runtime: python
+    rootDir: api
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /salud
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: ALLOWED_ORIGINS
+        value: "*"          # cambiar por la URL del sitio estático
+      - key: X_API_KEY
+        sync: false         # se escribe a mano en el panel de Render
+  - type: web
+    name: cobranzas-web
+    runtime: static
+    staticPublishPath: web

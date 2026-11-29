@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Alertas de Cobranzas</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="glass top">
+    <div>
+      <h1>Alertas de cobranzas</h1>
+      <p class="muted">Contratos con mayor probabilidad de superar 7 días de atraso · datos de ejemplo</p>
+    </div>
+    <div id="resumen" class="resumen"></div>
+  </header>
+
+  <section class="glass filtros">
+    <label>Producto <select id="f-producto"><option value="">Todos</option>
+      <option>Leasing vehicular</option><option>Leasing maquinaria</option><option>Leasing inmobiliario</option></select></label>
+    <label>Riesgo <select id="f-riesgo"><option value="">Todos</option>
+      <option value="alto">Alto</option><option value="medio">Medio</option><option value="bajo">Bajo</option></select></label>
+    <label>Estado <select id="f-estado"><option value="">Todos</option>
+      <option value="pendiente">Pendiente</option><option value="contactado">Contactado</option><option value="resuelto">Resuelto</option></select></label>
+  </section>
+
+  <div class="cols">
+    <section class="glass lista">
+      <div id="items"></div>
+      <div class="pager">
+        <button id="prev">← Anterior</button>
+        <span id="pag"></span>
+        <button id="next">Siguiente →</button>
+      </div>
+    </section>
+    <aside class="glass detalle" id="detalle">
+      <p class="muted">Selecciona un contrato para ver motivo, señales y acción.</p>
+    </aside>
+  </div>
+  <p id="error" class="error" hidden></p>
+</main>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
