@@ -1,5 +1,8 @@
 data/*
 !data/.gitkeep
+outputs/
+*.xlsx
+plantilla_predicciones.csv
 .env
 .venv/
 __pycache__/
