@@ -16,6 +16,25 @@ if str(ROOT_DIR) not in sys.path:
 VALID_CARRILES = {"TELEMETRIA_RIESGO", "SALUD_ACTIVO", "ESTRES_FLUJO"}
 VALID_MOTIVOS_PROTECCION = {"PREPAGADO", "SILENCIO_GPS_TECNICO"}
 VALID_MODOS = {"BASELINE_SOLO_PAGOS", "PAGOS_Y_GPS"}
+VALID_FRANJAS = {
+    "08:00-11:00",
+    "11:00-14:00",
+    "14:00-17:00",
+    "17:00-19:00",
+    "SIN_VENTANA_CONFIABLE",
+}
+VALID_CANALES = {"LLAMADA_PREVENTIVA", "WHATSAPP_CORTO_1_DIGITO"}
+VALID_CONFIANZA_VENTANA = {"ALTA", "MEDIA", "BAJA", "SIN_GPS"}
+VALID_DIAS_SEMANA = {
+    "Lunes",
+    "Martes",
+    "Miércoles",
+    "Jueves",
+    "Viernes",
+    "Sábado",
+    "Domingo",
+}
+VALID_SEGMENTOS_RESILIENCIA = {"NUEVO_1_12", "CONSOLIDADO_13_52", "VETERANO_53_PLUS"}
 
 
 def validate_all_outputs(
@@ -97,6 +116,49 @@ def validate_all_outputs(
                 raise ValueError(
                     f"Contrato SIN_SENAL {cli} tiene métricas GPS imputadas (no null): {non_null}"
                 )
+
+        co = a.get("contacto_optimo")
+        if not isinstance(co, dict):
+            raise ValueError(f"Falta bloque contacto_optimo para {cli}")
+        if co.get("franja_horaria") not in VALID_FRANJAS:
+            raise ValueError(
+                f"franja_horaria inválida (Ley 29733 / horario comercial) para {cli}: "
+                f"{co.get('franja_horaria')}"
+            )
+        if co.get("canal_sugerido") not in VALID_CANALES:
+            raise ValueError(f"canal_sugerido inválido para {cli}: {co.get('canal_sugerido')}")
+        if (
+            co.get("franja_horaria") == "SIN_VENTANA_CONFIABLE"
+            and co.get("pct_tiempo_en_movimiento_franja") is not None
+        ):
+            raise ValueError(
+                f"Contrato SIN_VENTANA_CONFIABLE {cli} debe tener pct_tiempo_en_movimiento_franja en null."
+            )
+        if co.get("confianza_ventana") not in VALID_CONFIANZA_VENTANA:
+            raise ValueError(
+                f"confianza_ventana inválida para {cli}: {co.get('confianza_ventana')}"
+            )
+        if co.get("dia_habitual_pago") not in VALID_DIAS_SEMANA:
+            raise ValueError(
+                f"dia_habitual_pago inválido para {cli}: {co.get('dia_habitual_pago')}"
+            )
+
+        res_blk = a.get("resiliencia")
+        if not isinstance(res_blk, dict):
+            raise ValueError(f"Falta bloque resiliencia para {cli}")
+        if res_blk.get("segmento_antiguedad") not in VALID_SEGMENTOS_RESILIENCIA:
+            raise ValueError(
+                f"segmento_antiguedad inválido para {cli}: {res_blk.get('segmento_antiguedad')}"
+            )
+        if not isinstance(res_blk.get("cuotas_pagadas"), int) or res_blk["cuotas_pagadas"] < 0:
+            raise ValueError(f"cuotas_pagadas inválido en resiliencia para {cli}")
+        if (
+            not isinstance(res_blk.get("acuerdos_completados"), int)
+            or res_blk["acuerdos_completados"] < 0
+        ):
+            raise ValueError(f"acuerdos_completados inválido en resiliencia para {cli}")
+        if not res_blk.get("oferta_sugerida"):
+            raise ValueError(f"Falta oferta_sugerida en resiliencia para {cli}")
 
     for p in protegidos:
         cli = p["codigo_cliente"]

@@ -10,6 +10,7 @@ import pandas as pd
 import shap
 
 from ml.config_loader import ReglasCobranza
+from ml.features_gps import COMMERCIAL_BLOCKS
 
 GPS_METRIC_COLS = [
     "km_diarios_7d",
@@ -164,6 +165,77 @@ def _build_meta_rescate(row: pd.Series, estado_gps: str, rules: ReglasCobranza) 
     }
 
 
+def _build_contacto_optimo(
+    row: pd.Series,
+    estado_gps: str,
+    rules: ReglasCobranza,
+) -> dict[str, Any]:
+    """Construye la Ventana de Baja Operación Vehicular (Seguridad Vial) + Día Habitual de Pago."""
+    dia_habitual = str(row.get("dia_habitual_pago") or "Miércoles")
+    if estado_gps == "SIN_SENAL":
+        return {
+            "franja_horaria": "SIN_VENTANA_CONFIABLE",
+            "canal_sugerido": "WHATSAPP_CORTO_1_DIGITO",
+            "pct_tiempo_en_movimiento_franja": None,
+            "dia_habitual_pago": dia_habitual,
+            "confianza_ventana": "SIN_GPS",
+        }
+
+    u = rules.umbrales
+    candidates: list[tuple[float, int, str, int]] = []
+    for order_idx, (key, label, _, _) in enumerate(COMMERCIAL_BLOCKS):
+        cov_days = _safe_int(row.get(f"dias_cov_bloque_{key}"), default=0)
+        pct_mov = row.get(f"pct_mov_bloque_{key}")
+        if cov_days >= u.min_dias_cobertura_ventana and pd.notna(pct_mov):
+            candidates.append((float(pct_mov), order_idx, label, cov_days))
+
+    if not candidates:
+        return {
+            "franja_horaria": "SIN_VENTANA_CONFIABLE",
+            "canal_sugerido": "WHATSAPP_CORTO_1_DIGITO",
+            "pct_tiempo_en_movimiento_franja": None,
+            "dia_habitual_pago": dia_habitual,
+            "confianza_ventana": "BAJA",
+        }
+
+    best_pct, _, best_label, best_cov = min(candidates, key=lambda x: (x[0], x[1]))
+    canal = (
+        "LLAMADA_PREVENTIVA"
+        if best_pct < u.umbral_movimiento_llamada_pct
+        else "WHATSAPP_CORTO_1_DIGITO"
+    )
+    confianza = "ALTA" if best_cov >= u.dias_cobertura_alta_ventana else "MEDIA"
+    return {
+        "franja_horaria": best_label,
+        "canal_sugerido": canal,
+        "pct_tiempo_en_movimiento_franja": round(best_pct, 2),
+        "dia_habitual_pago": dia_habitual,
+        "confianza_ventana": confianza,
+    }
+
+
+def _build_resiliencia(row: pd.Series, rules: ReglasCobranza) -> dict[str, Any]:
+    """Clasifica el contrato según patrimonio invertido y cumplimiento de acuerdos previos."""
+    antiguedad = row.get("antiguedad_cuota")
+    if pd.isna(antiguedad) or float(antiguedad) <= 12:
+        segmento = "NUEVO_1_12"
+    elif float(antiguedad) <= 52:
+        segmento = "CONSOLIDADO_13_52"
+    else:
+        segmento = "VETERANO_53_PLUS"
+
+    oferta = rules.ofertas_resiliencia.get(
+        segmento,
+        "Reprogramación preventiva + Meta de Rescate",
+    )
+    return {
+        "segmento_antiguedad": segmento,
+        "cuotas_pagadas": _safe_int(row.get("cuotas_pagadas"), default=0),
+        "acuerdos_completados": _safe_int(row.get("acuerdos_completados"), default=0),
+        "oferta_sugerida": oferta,
+    }
+
+
 def build_triage_and_explanations(
     score_df: pd.DataFrame,
     model: lgb.LGBMClassifier,
@@ -233,7 +305,12 @@ def build_triage_and_explanations(
         )
         al_dia = _is_al_dia_en_pagos(row, rules.umbrales.max_atraso_al_dia_dias)
         alerta_invisible = (i in top_risk_indices) and al_dia and (estado_gps != "SIN_SENAL")
-        guion_tpl = rules.guiones_whatsapp.get(carril, rules.guiones_whatsapp["ESTRES_FLUJO"])
+        contacto_optimo = _build_contacto_optimo(row, estado_gps, rules)
+        resiliencia = _build_resiliencia(row, rules)
+        if contacto_optimo["canal_sugerido"] == "WHATSAPP_CORTO_1_DIGITO":
+            guion_tpl = rules.guion_whatsapp_corto_1_digito
+        else:
+            guion_tpl = rules.guiones_whatsapp.get(carril, rules.guiones_whatsapp["ESTRES_FLUJO"])
         guion = guion_tpl.format(codigo_unidad=unidad or cli, codigo_cliente=cli)
 
         alertas.append(
@@ -248,6 +325,8 @@ def build_triage_and_explanations(
                 "top_factores_shap": top_shap,
                 "metricas_gps": _build_gps_metrics_payload(row, estado_gps),
                 "meta_rescate": _build_meta_rescate(row, estado_gps, rules),
+                "contacto_optimo": contacto_optimo,
+                "resiliencia": resiliencia,
                 "guion_whatsapp": guion,
             }
         )

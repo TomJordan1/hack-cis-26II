@@ -15,6 +15,14 @@ import pandas as pd
 
 LIMA_TZ = "America/Lima"
 
+# 4 bloques comerciales amplios (08:00-19:00 Lima) para Ventana de Baja Operación Vehicular (Seguridad Vial)
+COMMERCIAL_BLOCKS: list[tuple[str, str, int, int]] = [
+    ("08_11", "08:00-11:00", 8, 11),
+    ("11_14", "11:00-14:00", 11, 14),
+    ("14_17", "14:00-17:00", 14, 17),
+    ("17_19", "17:00-19:00", 17, 19),
+]
+
 MANIPULATION_EVENTS = {
     "unplugged",
     "energía externa desconectada",
@@ -130,6 +138,37 @@ def _filter_gps_spikes(tramos: pd.DataFrame, eventos: pd.DataFrame) -> pd.DataFr
     return tramos.iloc[keep_mask].copy()
 
 
+def _empty_commercial_blocks() -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, _, _, _ in COMMERCIAL_BLOCKS:
+        out[f"pct_mov_bloque_{key}"] = np.nan
+        out[f"dias_cov_bloque_{key}"] = 0
+    return out
+
+
+def _compute_commercial_blocks(tr_30d: pd.DataFrame) -> dict[str, Any]:
+    """Calcula % de movimiento y días de cobertura válida por bloque comercial (08:00-19:00 Lima)."""
+    out = _empty_commercial_blocks()
+    if tr_30d.empty:
+        return out
+
+    mov = tr_30d["duracion_mov_seg"].fillna(0.0)
+    det = tr_30d["duracion_detenido_seg"].fillna(0.0)
+    total_obs = mov + det
+    valid_mask = total_obs > 0
+
+    for key, _, start_h, end_h in COMMERCIAL_BLOCKS:
+        blk_mask = valid_mask & (tr_30d["_hora"] >= start_h) & (tr_30d["_hora"] < end_h)
+        if not blk_mask.any():
+            continue
+        sub = tr_30d.loc[blk_mask]
+        sub_mov = float(mov.loc[blk_mask].sum())
+        sub_tot = float(total_obs.loc[blk_mask].sum())
+        out[f"dias_cov_bloque_{key}"] = int(sub["_fecha_dia"].nunique())
+        out[f"pct_mov_bloque_{key}"] = round((sub_mov / sub_tot) * 100.0, 2) if sub_tot > 0 else np.nan
+    return out
+
+
 def _empty_gps_row(
     unit: str,
     cutoff_str: str,
@@ -160,6 +199,7 @@ def _empty_gps_row(
         "max_offline_horas_14d": np.nan,
         "conteo_manipulacion_14d": 0 if not has_api_error else np.nan,
         "conteo_falla_tecnica_gps_14d": 0 if not has_api_error else np.nan,
+        **_empty_commercial_blocks(),
     }
 
 
@@ -416,6 +456,7 @@ def build_gps_features(
                 "max_offline_horas_14d": max_offline_horas_14d,
                 "conteo_manipulacion_14d": conteo_manip_14d,
                 "conteo_falla_tecnica_gps_14d": conteo_falla_tecnica_14d,
+                **_compute_commercial_blocks(tr_30d),
             }
         )
 

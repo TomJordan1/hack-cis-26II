@@ -50,15 +50,59 @@ def _write_json(path: Path, payload: dict[str, Any]) -> Path:
     return path
 
 
+def _compute_delta_cambio_regla(
+    serving_dir: Path,
+    total_alertas: int,
+    total_protegidos: int,
+    distribucion_carriles: dict[str, int],
+) -> dict[str, Any] | None:
+    """Compara la corrida actual contra `resumen_modelo.json` previo si existe (cambio de regla en vivo)."""
+    prev_path = serving_dir / "resumen_modelo.json"
+    if not prev_path.exists():
+        return None
+    try:
+        prev = json.loads(prev_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if prev.get("schema_version") != "1.2" or "distribucion_carriles" not in prev:
+        return None
+
+    prev_carriles = prev.get("distribucion_carriles", {})
+    prev_alertas = prev.get("total_alertas")
+    if prev_alertas is None:
+        prev_alertas = sum(int(v) for v in prev_carriles.values())
+    prev_protegidos = prev.get("total_protegidos")
+    if prev_protegidos is None:
+        prev_protegidos = int(prev.get("clientes_prepagados_forzados_cero", 0))
+
+    delta_por_carril = {
+        k: int(distribucion_carriles.get(k, 0)) - int(prev_carriles.get(k, 0))
+        for k in ("TELEMETRIA_RIESGO", "SALUD_ACTIVO", "ESTRES_FLUJO")
+    }
+    return {
+        "delta_total_alertas": int(total_alertas) - int(prev_alertas),
+        "delta_total_protegidos": int(total_protegidos) - int(prev_protegidos),
+        "delta_por_carril": delta_por_carril,
+    }
+
+
 def export_model_summary_json(
     val_summary: dict[str, Any],
     serving_dir: str | Path,
     distribucion_carriles: dict[str, int] | None = None,
     hallazgo_bonus: dict[str, Any] | None = None,
+    total_alertas: int | None = None,
+    total_protegidos: int | None = None,
+    delta_cambio_regla: dict[str, Any] | None = None,
 ) -> Path:
     """Exporta `resumen_modelo.json` bajo esquema v1.2 (modo Baseline o Completo)."""
     serving = Path(serving_dir)
     modo = val_summary.get("modo_modelo", "BASELINE_SOLO_PAGOS")
+    carriles = distribucion_carriles or {
+        "TELEMETRIA_RIESGO": 0,
+        "SALUD_ACTIVO": 0,
+        "ESTRES_FLUJO": 0,
+    }
 
     payload = {
         "schema_version": "1.2",
@@ -74,8 +118,14 @@ def export_model_summary_json(
         "validacion_rolling_origin": val_summary["folds"],
         "clientes_evaluados": val_summary["clientes_evaluados"],
         "clientes_prepagados_forzados_cero": val_summary["clientes_prepagados_forzados_cero"],
-        "distribucion_carriles": distribucion_carriles
-        or {"TELEMETRIA_RIESGO": 0, "SALUD_ACTIVO": 0, "ESTRES_FLUJO": 0},
+        "total_alertas": total_alertas if total_alertas is not None else sum(carriles.values()),
+        "total_protegidos": (
+            total_protegidos
+            if total_protegidos is not None
+            else int(val_summary["clientes_prepagados_forzados_cero"])
+        ),
+        "distribucion_carriles": carriles,
+        "delta_cambio_regla": delta_cambio_regla,
         "top_features_solo_pagos": val_summary["top_features_solo_pagos"],
         "top_features_pagos_y_gps": val_summary.get("top_features_pagos_y_gps"),
         "hallazgo_bonus": hallazgo_bonus,
@@ -95,6 +145,12 @@ def export_serving_bundle(
     """Exporta los 3 contratos JSON v1.2 en `serving_dir`."""
     serving = Path(serving_dir)
     fecha_corte = val_summary.get("fecha_corte", "2026-11-01")
+    delta_cambio_regla = _compute_delta_cambio_regla(
+        serving_dir=serving,
+        total_alertas=len(alertas),
+        total_protegidos=len(protegidos),
+        distribucion_carriles=distribucion_carriles,
+    )
 
     alertas_payload = {
         "schema_version": "1.2",
@@ -128,6 +184,9 @@ def export_serving_bundle(
         serving_dir=serving,
         distribucion_carriles=distribucion_carriles,
         hallazgo_bonus=hallazgo_bonus,
+        total_alertas=len(alertas),
+        total_protegidos=len(protegidos),
+        delta_cambio_regla=delta_cambio_regla,
     )
     return {
         "alertas_cobranza": alertas_path,

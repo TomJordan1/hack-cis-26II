@@ -7,6 +7,28 @@ import pandas as pd
 from ml.clean_excel import snapshot_as_of
 
 
+DIAS_SEMANA_ES = [
+    "Lunes",
+    "Martes",
+    "Miércoles",
+    "Jueves",
+    "Viernes",
+    "Sábado",
+    "Domingo",
+]
+
+
+def _modal_weekday_es(dates: pd.Series) -> str | None:
+    """Devuelve el nombre en español del día de la semana más frecuente (desempate determinista)."""
+    valid = pd.to_datetime(dates, errors="coerce").dropna()
+    if valid.empty:
+        return None
+    counts = valid.dt.dayofweek.value_counts()
+    max_cnt = int(counts.max())
+    winner_idx = min(int(dow) for dow, cnt in counts.items() if int(cnt) == max_cnt)
+    return DIAS_SEMANA_ES[winner_idx]
+
+
 def _linear_slope(values: np.ndarray) -> float:
     """Pendiente lineal simple sobre una serie ordenada de valores no nulos."""
     valid = values[~np.isnan(values)]
@@ -88,10 +110,25 @@ def build_payment_features(
             ratio_atraso_ge7_hist = np.nan
             dias_primer_pago_ult = np.nan
             num_cuotas_hist = 0
+            cuotas_pagadas = 0
+            acuerdos_completados = 0
+            dia_habitual_pago = _modal_weekday_es(gf["fecha_esperada"]) if (gf is not None and not gf.empty) else "Miércoles"
         else:
             g = g.sort_values("fecha_esperada")
             num_cuotas_hist = len(g)
             antiguedad = float(g["num_cuota"].iloc[-1])
+            cuotas_pagadas = int(g["pagada_al_corte"].sum())
+            acuerdos_completados = int((g["is_fraccionada_completada"] & g["pagada_al_corte"]).sum())
+
+            completed_dates = g.loc[g["pagada_al_corte"], "fecha_completo"]
+            if len(completed_dates.dropna()) >= 2:
+                dia_habitual_pago = _modal_weekday_es(completed_dates) or "Miércoles"
+            else:
+                dia_habitual_pago = (
+                    _modal_weekday_es(g["fecha_esperada"])
+                    or (_modal_weekday_es(gf["fecha_esperada"]) if (gf is not None and not gf.empty) else None)
+                    or "Miércoles"
+                )
 
             g_30d = g[g["fecha_esperada"] > win_30d_start]
             if len(g_30d) > 0:
@@ -171,6 +208,9 @@ def build_payment_features(
                 "cuotas_futuras_con_pago": cuotas_futuras_con_pago,
                 "flag_cuota_prepagada": flag_alguna_prepagada,
                 "flag_todas_prepagadas": flag_todas_prepagadas,
+                "cuotas_pagadas": cuotas_pagadas,
+                "acuerdos_completados": acuerdos_completados,
+                "dia_habitual_pago": dia_habitual_pago,
             }
         )
 

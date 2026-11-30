@@ -10,12 +10,21 @@
     "bateria_baja_volt": 11.8,
     "offline_tecnico_horas": 24.0,
     "factor_recuperacion_meta_rescate": 0.85,
-    "max_atraso_al_dia_dias": 0.0
+    "max_atraso_al_dia_dias": 0.0,
+    "umbral_movimiento_llamada_pct": 20.0,
+    "min_dias_cobertura_ventana": 3,
+    "dias_cobertura_alta_ventana": 7
   },
   "guiones_whatsapp": {
     "TELEMETRIA_RIESGO": "Hola, detectamos una desconexión o alerta de telemetría en tu unidad {codigo_unidad}. Necesitamos verificar el estado del vehículo hoy mismo para mantener tu cobertura activa.",
     "SALUD_ACTIVO": "Hola, notamos una baja actividad o alerta mecánica/batería en tu unidad {codigo_unidad}. ¿Tuviste algún inconveniente técnico? Podemos coordinar apoyo para que vuelvas a operar.",
     "ESTRES_FLUJO": "Hola, te escribimos de Millennium para acompañarte con tu próxima cuota. Si necesitas ajustar tu cronograma o activar un acuerdo de pago antes del vencimiento, podemos ayudarte hoy."
+  },
+  "guion_whatsapp_corto_1_digito": "Hola, Millennium te escribe por tu unidad {codigo_unidad} (sin interrumpir tu turno). Responde con un número cuando te detengas:\n1: Todo bien / 2: Vehículo en taller / 3: Solicitar acuerdo",
+  "ofertas_resiliencia": {
+    "VETERANO_53_PLUS": "Acuerdo fraccionado exprés (alto patrimonio invertido)",
+    "CONSOLIDADO_13_52": "Reprogramación preventiva + Meta de Rescate",
+    "NUEVO_1_12": "Acompañamiento temprano y recordatorio de cuota semanal"
   },
   "opciones_rescate": [
     "Meta de recuperación operativa (kilometraje diario objetivo)",
