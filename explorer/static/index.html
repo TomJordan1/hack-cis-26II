@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Millennium Explorer · Telemetría &amp; Cuotas</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<!--
+THESIS: Consola operativa de despacho y cartera que une la telemetría anónima de Millennium Tracker (/code/{code}) con el libro semanal de cuotas (millennium-cuotas-y-pagos-1nov.xlsx) en una sola mesa de trabajo sincronizada.
+OWN-WORLD: Superficie oscura de centro de monitoreo (#0e1217, #151a22, #1b222c) con retícula hairline de 1px (#27313f), tipografía técnica Archivo + JetBrains Mono para códigos/coordenadas/tiempos, y acento cian operativo (#0ea5e9) reservado a acciones primarias y tramos activos.
+STORY: El analista elige cualquiera de las 498 unidades anónimas, valida su comportamiento de pagos semanales y consulta su ruta GPS, sensores y eventos en un mismo eje temporal (normalizando America/Lima vs UTC), asistido por un walkthrough interactivo por sección.
+FIRST VIEWPORT: Barra de consulta fija arriba; riel izquierdo con cartera filtrable de 498 unidades; escenario principal con barra métrica compacta, mapa cartográfico Leaflet con reproductor de recorrido, gráfico sincronizado de velocidad/sensores y pestañas inferiores para Cuotas, Eventos, Tramos y JSON.
+FORM: Candidate 4 (Tablero de Monitoreo de Centro de Control) · seed key d5fb4070.
+FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md
+-->
+  <div class="app-shell">
+    <header class="topbar" id="tour_topbar" aria-label="Controles de consulta y conexión">
+      <div class="brand-block">
+        <svg class="icon-svg brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <path d="M12 3v4M12 17v4M3 12h4M17 12h4"></path>
+          <circle cx="12" cy="12" r="2.5"></circle>
+        </svg>
+        <div class="brand-text">
+          <h1 class="app-title">Millennium Explorer</h1>
+          <span id="connection_badge" class="status-pill status-neutral">Verificando...</span>
+        </div>
+      </div>
+
+      <form id="query_form" class="query-controls" autocomplete="off">
+        <div class="field-group">
+          <label for="input_code">Código</label>
+          <input id="input_code" name="code" type="text" class="mono-input code-input" maxlength="10" placeholder="LRMFIB2429" spellcheck="false" required>
+        </div>
+
+        <div class="field-group">
+          <label for="input_from">Desde (Lima -05:00)</label>
+          <input id="input_from" name="from" type="datetime-local" class="mono-input dt-input" required>
+        </div>
+
+        <div class="field-group">
+          <label for="input_to">Hasta (Lima -05:00)</label>
+          <input id="input_to" name="to" type="datetime-local" class="mono-input dt-input" required>
+        </div>
+
+        <div class="field-group presets-group">
+          <span class="field-label-inline">Rangos</span>
+          <div class="preset-buttons" role="group" aria-label="Rangos predefinidos">
+            <button type="button" class="btn btn-ghost btn-xs" data-preset="24h">24h</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-preset="7d">7d</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-preset="w44">Sem 44</button>
+          </div>
+        </div>
+
+        <div class="field-group key-group">
+          <label for="input_api_key">X-API-Key <span id="env_key_hint" class="muted-hint"></span></label>
+          <div class="key-input-wrap">
+            <input id="input_api_key" name="api_key" type="password" class="mono-input key-input" placeholder="mtk_... (opcional si .env)" autocomplete="off">
+            <button type="button" id="toggle_key_vis" class="btn btn-ghost btn-xs" aria-label="Mostrar u ocultar token">Ver</button>
+          </div>
+        </div>
+
+        <label class="demo-toggle" for="toggle_demo">
+          <input id="toggle_demo" type="checkbox">
+          <span>Demo</span>
+        </label>
+
+        <div class="action-buttons">
+          <button type="submit" id="btn_fetch" class="btn btn-primary">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+            <span>Consultar</span>
+          </button>
+          <button type="button" id="btn_start_tour" class="btn btn-secondary" title="Abrir tutorial paso a paso">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+              <line x1="12" y1="17" x2="12.01" y2="17"></line>
+            </svg>
+            <span>Guía</span>
+          </button>
+        </div>
+      </form>
+    </header>
+
+    <div class="workspace-grid">
+      <aside class="sidebar" id="tour_sidebar" aria-label="Cartera de unidades del Excel">
+        <div class="sidebar-header">
+          <div class="sidebar-title-row">
+            <div class="heading-with-help">
+              <h2 class="panel-heading">Cartera de Unidades</h2>
+              <button type="button" class="help-dot" data-tour-step="1" aria-label="Cómo leer la cartera de unidades">?</button>
+            </div>
+            <span id="portfolio_count_badge" class="mono-tag">-</span>
+          </div>
+          <div id="portfolio_summary" class="portfolio-mini-stats" aria-live="polite"></div>
+
+          <div class="sidebar-search-row">
+            <input id="unit_search" type="search" class="text-input" placeholder="Buscar code (LRMFIB...) o CLI...">
+          </div>
+
+          <div class="risk-filters" role="group" aria-label="Filtrar unidades por riesgo">
+            <button type="button" class="filter-chip is-active" data-risk="all">Todas</button>
+            <button type="button" class="filter-chip" data-risk="al_dia">Al día</button>
+            <button type="button" class="filter-chip" data-risk="atraso_leve">Leve</button>
+            <button type="button" class="filter-chip" data-risk="atraso_alto">Alto</button>
+            <button type="button" class="filter-chip" data-risk="refinanced">Refinanc.</button>
+            <button type="button" class="filter-chip" data-risk="unpaid">Impagas</button>
+          </div>
+        </div>
+
+        <div id="unit_list" class="unit-list" role="listbox" aria-label="Lista de unidades">
+          <div class="skeleton-list">
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-stage">
+        <div id="api_alert_banner" class="alert-banner" hidden role="status"></div>
+
+        <section class="summary-strip" id="tour_summary" aria-label="Resumen operativo de la unidad">
+          <div class="summary-identity">
+            <div class="identity-codes">
+              <span id="active_code_display" class="code-hero">-</span>
+              <span id="active_client_display" class="client-badge">-</span>
+              <span id="active_risk_badge" class="risk-pill">-</span>
+              <span id="active_source_badge" class="source-pill" hidden>-</span>
+              <button type="button" class="help-dot" data-tour-step="2" aria-label="Cómo leer el resumen y las zonas horarias">?</button>
+            </div>
+            <div id="active_range_display" class="range-subline mono-text">Selecciona una unidad o consulta un rango ISO-8601.</div>
+          </div>
+
+          <dl class="metric-strip">
+            <div class="metric-cell">
+              <dt>Distancia</dt>
+              <dd id="kpi_distance" class="mono-val">-</dd>
+            </div>
+            <div class="metric-cell">
+              <dt>Movimiento / Parada</dt>
+              <dd id="kpi_durations" class="mono-val">-</dd>
+            </div>
+            <div class="metric-cell">
+              <dt>Vel. Máx</dt>
+              <dd id="kpi_top_speed" class="mono-val">-</dd>
+            </div>
+            <div class="metric-cell">
+              <dt>Puntos / Eventos</dt>
+              <dd id="kpi_points_events" class="mono-val">-</dd>
+            </div>
+            <div class="metric-cell">
+              <dt>Cumplimiento Excel</dt>
+              <dd id="kpi_ontime" class="mono-val">-</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="visual-deck" aria-label="Mapa de ruta y serie temporal">
+          <div class="map-panel" id="tour_map">
+            <div class="panel-toolbar">
+              <div class="toolbar-left">
+                <div class="heading-with-help">
+                  <h2 class="panel-heading">Mapa de Recorrido &amp; Eventos</h2>
+                  <button type="button" class="help-dot" data-tour-step="3" aria-label="Cómo leer el mapa y el reproductor">?</button>
+                </div>
+                <div class="legend-inline">
+                  <span class="legend-item"><i class="swatch swatch-drive"></i>Conducir</span>
+                  <span class="legend-item"><i class="swatch swatch-stop"></i>Detenido</span>
+                  <span class="legend-item"><i class="swatch swatch-event"></i>Evento</span>
+                </div>
+              </div>
+              <div class="toolbar-actions">
+                <button type="button" id="btn_fit_bounds" class="btn btn-ghost btn-xs">Centrar ruta</button>
+              </div>
+            </div>
+
+            <div id="map_container" class="map-canvas">
+              <div id="map_empty_state" class="empty-overlay">
+                <p>Sin puntos GPS válidos para este rango.</p>
+              </div>
+            </div>
+
+            <div class="playback-bar" aria-label="Reproductor de recorrido">
+              <button type="button" id="btn_play" class="btn btn-secondary btn-xs" disabled>Reproducir</button>
+              <button type="button" id="btn_speed" class="btn btn-ghost btn-xs" disabled>1x</button>
+              <input id="playback_slider" type="range" min="0" max="0" value="0" disabled aria-label="Posición en el recorrido">
+              <div id="playback_readout" class="playback-readout mono-text">Punto - / -</div>
+            </div>
+          </div>
+
+          <div class="chart-panel" id="tour_chart">
+            <div class="panel-toolbar">
+              <div class="toolbar-left">
+                <div class="heading-with-help">
+                  <h2 class="panel-heading">Perfil Temporal</h2>
+                  <button type="button" class="help-dot" data-tour-step="4" aria-label="Cómo leer velocidad, sensores y eventos">?</button>
+                </div>
+                <span class="tz-note mono-text">Lima (-05:00)</span>
+              </div>
+              <div class="toolbar-actions">
+                <label class="sr-only" for="sensor_series_select">Serie secundaria</label>
+                <select id="sensor_series_select" class="select-input">
+                  <option value="ext_v">Batería Ext (V)</option>
+                  <option value="int_v">Batería Int (V)</option>
+                  <option value="signal">Potencia Señal (%)</option>
+                  <option value="sats">Satélites</option>
+                </select>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="telemetry_canvas"></canvas>
+              <div id="chart_tooltip" class="chart-tooltip" hidden></div>
+            </div>
+            <div id="sensor_snapshot" class="sensor-snapshot">
+              <span class="muted-hint">Mueve el deslizador del mapa o haz clic en el gráfico para inspeccionar sensores del punto.</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="details-deck" id="tour_details" aria-label="Tablas detalladas de cuotas, eventos, sensores y JSON">
+          <div class="tab-bar-wrap">
+            <div class="tab-bar" role="tablist" aria-label="Vistas detalladas">
+              <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="quotas">Cuotas y Pagos (Excel)</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="events">Eventos <span id="tab_events_count" class="tab-count">0</span></button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="sensors">Tramos y Sensores</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="raw">JSON Crudo</button>
+            </div>
+            <button type="button" class="help-dot tab-help-btn" data-tour-step="5" aria-label="Cómo leer cuotas, eventos custom y tramos">?</button>
+          </div>
+
+          <div id="panel_quotas" class="tab-panel is-active" role="tabpanel">
+            <div class="panel-subbar">
+              <p class="subbar-note">Semanas ISO 36–44 = Historia (corte 01/11/2026) · Semanas 45–46 = Cuotas a predecir. Usa <strong>Consultar semana</strong> para cruzar pagos con GPS.</p>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Cuota</th>
+                    <th>Sem.</th>
+                    <th>Bloque</th>
+                    <th>Esperada</th>
+                    <th>Pagos</th>
+                    <th>Completada</th>
+                    <th>Atraso</th>
+                    <th>Estado y comentario</th>
+                    <th>Telemetría</th>
+                  </tr>
+                </thead>
+                <tbody id="quotas_tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="panel_events" class="tab-panel" role="tabpanel" hidden>
+            <div class="panel-subbar events-subbar">
+              <div class="events-filters">
+                <input id="events_search" type="search" class="text-input" placeholder="Filtrar por mensaje (ej. Frenado brusco, Choque) o tipo...">
+                <select id="events_type_filter" class="select-input">
+                  <option value="">Todos los tipos (en página)</option>
+                  <option value="custom">custom (personalizados)</option>
+                  <option value="overspeed">overspeed</option>
+                  <option value="stop_duration">stop_duration</option>
+                  <option value="ignition_on">ignition_on</option>
+                  <option value="ignition_off">ignition_off</option>
+                  <option value="zone_in">zone_in</option>
+                  <option value="zone_out">zone_out</option>
+                  <option value="unplugged">unplugged</option>
+                  <option value="sos">sos</option>
+                </select>
+                <button type="button" id="btn_load_more_events" class="btn btn-secondary btn-xs" hidden>Cargar siguiente página</button>
+              </div>
+              <div id="events_pagination_info" class="mono-text muted-hint">-</div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Hora Lima (-05:00)</th>
+                    <th>Hora UTC (raw)</th>
+                    <th>type</th>
+                    <th>Título / Mensaje</th>
+                    <th>Vel.</th>
+                    <th>Duración</th>
+                    <th>Additional</th>
+                    <th>Acción</th>
+                  </tr>
+                </thead>
+                <tbody id="events_tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="panel_sensors" class="tab-panel" role="tabpanel" hidden>
+            <div class="sensors-layout">
+              <div class="segments-box">
+                <h3 class="sub-heading">Tramos del historial (DeviceHistory · parada 180s)</h3>
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Estado</th>
+                        <th>Título</th>
+                        <th>Inicio</th>
+                        <th>Fin</th>
+                        <th>Puntos</th>
+                        <th>Stats</th>
+                      </tr>
+                    </thead>
+                    <tbody id="segments_tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="sensors-box">
+                <h3 class="sub-heading">Sensores del punto activo</h3>
+                <div id="sensors_detail_grid" class="sensors-grid"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="panel_raw" class="tab-panel" role="tabpanel" hidden>
+            <div class="panel-subbar">
+              <span class="mono-text muted-hint">Respuesta literal de GET /api/integrations/v1/code/{code}</span>
+              <div class="action-buttons">
+                <button type="button" id="btn_copy_raw" class="btn btn-secondary btn-xs">Copiar JSON</button>
+                <button type="button" id="btn_export" class="btn btn-secondary btn-xs" disabled>Descargar .json</button>
+              </div>
+            </div>
+            <pre id="raw_json_viewer" class="raw-pre">{}</pre>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Walkthrough / Tutorial emergente por sección -->
+  <div id="tour_backdrop" class="tour-backdrop" hidden></div>
+  <aside id="tour_popover" class="tour-popover" hidden role="dialog" aria-modal="false" aria-labelledby="tour_title">
+    <div class="tour-header">
+      <span id="tour_step_counter" class="mono-tag">Paso 1 / 6</span>
+      <button type="button" id="tour_close" class="btn btn-ghost btn-xs" aria-label="Cerrar tutorial">Cerrar</button>
+    </div>
+    <h3 id="tour_title" class="tour-title">Título del paso</h3>
+    <div id="tour_body" class="tour-body"></div>
+    <div class="tour-footer">
+      <button type="button" id="tour_prev" class="btn btn-ghost btn-xs">Anterior</button>
+      <div class="tour-dots" id="tour_dots"></div>
+      <button type="button" id="tour_next" class="btn btn-primary btn-xs">Siguiente</button>
+    </div>
+  </aside>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
